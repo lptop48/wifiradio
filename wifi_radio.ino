@@ -73,6 +73,7 @@ STATE_MP3_ACTION,
 STATE_SOURCE_MENU,
 STATE_SETTINGS,
 STATE_AUTO_OFF,
+STATE_SCREEN_DIM,
 STATE_SOURCE_TOGGLE,
 STATE_IR_LEARN,
 STATE_STANDBY
@@ -306,16 +307,20 @@ void loadAutoOffSettings();
 void saveAutoOffSettings();
 void noteUserActivity();
 void serviceAutoOff();
+void loadScreenDimSettings();
+void saveScreenDimSettings();
+void serviceScreenDim();
 void loadSourceSettings();
 void saveSourceSettings();
 void loadIrBindings();
 void saveIrBinding(int action, const IRData& d);
 void clearIrBinding(int action);
 static void drawSourceIcon(int idx, int x, int y, uint16_t col);
-static void drawSourceMenuIcon(int idx, int x, int y, uint16_t col);
+static void drawSourceTileIcon(int idx, int cx, int cy, bool sel);
 void drawSourceMenuScreen();
 void drawSettingsScreen();
 void drawAutoOffScreen();
+void drawScreenDimScreen();
 void drawSourceToggleScreen();
 void drawIrLearnScreen();
 void handleIrAction(int a);
@@ -761,6 +766,11 @@ int autoOffCursor = 0;
 bool autoOffEditing = false;
 int autoOffMinutes = 30;
 bool autoOffEnabled = false;
+int screenDimCursor = 0;
+bool screenDimEditing = false;
+int screenDimSeconds = 30;
+bool screenDimEnabled = false;
+bool isScreenDimmed = false;
 unsigned long lastUserActivityMs = 0;
 int sourceToggleCursor = 0;
 int irLearnCursor = 0;
@@ -4486,6 +4496,7 @@ audioPaused   = false;
 mp3EofPending = false;
 ymEofPending  = false;
 mrEofPending  = false;
+isScreenDimmed = false;
 tft.setBrightness(ACTIVE_BRIGHT);
 if (stations.empty()) {
 audio.stopSong();
@@ -4523,6 +4534,7 @@ mp3EofPending = false;
 ymEofPending  = false;
 mrEofPending  = false;
 ymConsecutiveFails = 0;
+isScreenDimmed = false;
 tft.setBrightness(ACTIVE_BRIGHT);
 audio.stopSong();
 cancelCoverArt();
@@ -4570,6 +4582,7 @@ mp3EofPending = false;
 ymEofPending  = false;
 mrEofPending  = false;
 mrConsecutiveFails = 0;
+isScreenDimmed = false;
 tft.setBrightness(ACTIVE_BRIGHT);
 audio.stopSong();
 cancelCoverArt();
@@ -4614,6 +4627,7 @@ audioPaused   = false;
 mp3EofPending = false;
 ymEofPending  = false;
 mrEofPending  = false;
+isScreenDimmed = false;
 tft.setBrightness(ACTIVE_BRIGHT);
 if (!localMounted()) { if(activeLocalUsb) mountAndScanUSB(); else mountAndScanSD(); }
 audio.stopSong();
@@ -4763,6 +4777,7 @@ void enterMp3Mode() {
 // MODE_MP3 = microSD, MODE_USB = USB flash
 // FIX: activeMode выставляется в switchMode() ДО вызова, иначе флаг брался от старого режима
 activeLocalUsb = (activeMode == MODE_USB);
+isScreenDimmed = false;
 tft.setBrightness(ACTIVE_BRIGHT);
 // FIX: если общий файловый браузер показывает другой носитель — пересканируем,
 // иначе очередь/список папок оставались от предыдущего носителя (SD <-> USB)
@@ -4821,6 +4836,7 @@ audio.stopSong();
 audioPaused = false;
 vuTargetL = vuTargetR = vuPeakTargetL = vuPeakTargetR = 0.0f;
 vuSmoothL = vuSmoothR = vuPeakL = vuPeakR = 0.0f;
+isScreenDimmed = false;
 tft.setBrightness(STANDBY_BRIGHT);
 needFullRedraw = true;
 }
@@ -5817,6 +5833,7 @@ void renderFullScreen() {
 if (uiState == STATE_SOURCE_MENU) { drawSourceMenuScreen(); canvas.pushSprite(0,0); return; }
 if (uiState == STATE_SETTINGS) { drawSettingsScreen(); canvas.pushSprite(0,0); return; }
 if (uiState == STATE_AUTO_OFF) { drawAutoOffScreen(); canvas.pushSprite(0,0); return; }
+if (uiState == STATE_SCREEN_DIM) { drawScreenDimScreen(); canvas.pushSprite(0,0); return; }
 if (uiState == STATE_SOURCE_TOGGLE) { drawSourceToggleScreen(); canvas.pushSprite(0,0); return; }
 #if ENABLE_IR_REMOTE
 if (uiState == STATE_IR_LEARN) { drawIrLearnScreen(); canvas.pushSprite(0,0); return; }
@@ -6467,14 +6484,39 @@ prefs.putBool("enabled", autoOffEnabled);
 prefs.putUShort("mins", (uint16_t)autoOffMinutes);
 prefs.end();
 }
+void loadScreenDimSettings() {
+prefs.begin("screendim", true);
+screenDimEnabled = prefs.getBool("enabled", false);
+screenDimSeconds = prefs.getUShort("secs", 30);
+prefs.end();
+screenDimSeconds = constrain(screenDimSeconds, 5, 600);
+}
+void saveScreenDimSettings() {
+prefs.begin("screendim", false);
+prefs.putBool("enabled", screenDimEnabled);
+prefs.putUShort("secs", (uint16_t)screenDimSeconds);
+prefs.end();
+}
 void noteUserActivity() {
 lastUserActivityMs = millis();
+if (isScreenDimmed && uiState != STATE_STANDBY) {
+isScreenDimmed = false;
+tft.setBrightness(ACTIVE_BRIGHT);
+}
+}
+void serviceScreenDim() {
+if (!screenDimEnabled || uiState == STATE_STANDBY || isScreenDimmed) return;
+unsigned long timeoutMs = (unsigned long)screenDimSeconds * 1000UL;
+if (millis() - lastUserActivityMs >= timeoutMs) {
+isScreenDimmed = true;
+tft.setBrightness(DIM_BRIGHT);
+}
 }
 void serviceAutoOff() {
 if (!autoOffEnabled || uiState == STATE_STANDBY) return;
 unsigned long timeoutMs = (unsigned long)autoOffMinutes * 60000UL;
 if (millis() - lastUserActivityMs >= timeoutMs) {
-noteUserActivity();
+isScreenDimmed = false;
 enterStandby();
 showToast("Автоотключение", false);
 needFullRedraw = true;
@@ -6588,60 +6630,73 @@ canvas.fillTriangle(x + 9, y + 4, x + 15, y + 4, x + 12, y + 1, col);
 break;
 }
 }
-static void drawSourceMenuIcon(int idx, int x, int y, uint16_t col) {
+static void drawSourceTileIcon(int idx, int cx, int cy, bool sel) {
+uint16_t tileBg = sel ? 0x26BF : 0x10EC;
 switch (idx) {
-case 0: // radio tower
-canvas.drawLine(x + 19, y + 37, x + 23, y + 22, col);
-canvas.drawLine(x + 21, y + 37, x + 25, y + 22, col);
-canvas.drawLine(x + 15, y + 37, x + 25, y + 37, col);
-canvas.drawCircle(x + 23, y + 20, 3, col);
-canvas.drawLine(x + 14, y + 16, x + 18, y + 20, col);
-canvas.drawLine(x + 18, y + 20, x + 14, y + 24, col);
-canvas.drawLine(x + 32, y + 16, x + 28, y + 20, col);
-canvas.drawLine(x + 28, y + 20, x + 32, y + 24, col);
-canvas.drawLine(x + 7, y + 10, x + 13, y + 16, col);
-canvas.drawLine(x + 13, y + 16, x + 7, y + 22, col);
-canvas.drawLine(x + 39, y + 10, x + 33, y + 16, col);
-canvas.drawLine(x + 33, y + 16, x + 39, y + 22, col);
+case 0: {
+uint16_t mastCol = sel ? TFT_WHITE : 0x77FF;
+uint16_t waveCol = sel ? 0xFFE0 : 0x3F9F;
+canvas.fillRect(cx - 1, cy - 3, 3, 21, mastCol);
+canvas.fillCircle(cx, cy - 4, 3, mastCol);
+canvas.fillTriangle(cx - 8, cy + 18, cx + 8, cy + 18, cx, cy + 9, mastCol);
+canvas.drawArc(cx, cy - 4, 8, 9, 135, 225, waveCol);
+canvas.drawArc(cx, cy - 4, 8, 9, 315, 45, waveCol);
+canvas.drawArc(cx, cy - 4, 14, 15, 135, 225, waveCol);
+canvas.drawArc(cx, cy - 4, 14, 15, 315, 45, waveCol);
 break;
-case 1: // music note
-canvas.drawLine(x + 26, y + 6, x + 26, y + 28, col);
-canvas.drawLine(x + 26, y + 6, x + 34, y + 4, col);
-canvas.fillCircle(x + 18, y + 30, 5, col);
+}
+case 1: {
+uint16_t c = sel ? 0xFFE0 : 0xFD60;
+canvas.fillRoundRect(cx - 5, cy - 15, 17, 5, 2, c);
+canvas.fillRect(cx - 5, cy - 13, 3, 23, c);
+canvas.fillRect(cx + 9, cy - 15, 3, 22, c);
+canvas.fillCircle(cx - 8, cy + 11, 5, c);
+canvas.fillCircle(cx + 6, cy + 8, 5, c);
 break;
-case 2: // cloud
-canvas.drawCircle(x + 15, y + 23, 8, col);
-canvas.drawCircle(x + 23, y + 16, 10, col);
-canvas.drawCircle(x + 32, y + 23, 8, col);
-canvas.fillRoundRect(x + 10, y + 21, 30, 12, 6, col);
+}
+case 2: {
+uint16_t c = sel ? TFT_WHITE : 0x4E7F;
+canvas.fillCircle(cx - 9, cy + 4, 8, c);
+canvas.fillCircle(cx - 1, cy - 3, 10, c);
+canvas.fillCircle(cx + 10, cy + 3, 8, c);
+canvas.fillRoundRect(cx - 17, cy + 1, 35, 12, 6, c);
+canvas.drawArc(cx - 1, cy - 3, 6, 7, 195, 320, tileBg);
 break;
-case 3: // SD card
-canvas.drawRoundRect(x + 10, y + 5, 28, 34, 3, col);
-canvas.drawLine(x + 17, y + 9, x + 17, y + 17, col);
-canvas.drawLine(x + 24, y + 9, x + 24, y + 17, col);
-canvas.drawLine(x + 31, y + 9, x + 31, y + 17, col);
+}
+case 3: {
+uint16_t bodyCol = sel ? 0xB7FF : 0x7E9F;
+uint16_t pinCol  = sel ? 0xFFE0 : 0xFE60;
+canvas.fillRoundRect(cx - 13, cy - 15, 26, 32, 3, bodyCol);
+canvas.fillTriangle(cx + 7, cy - 15, cx + 13, cy - 15, cx + 13, cy - 9, tileBg);
+canvas.drawRoundRect(cx - 13, cy - 15, 26, 32, 3, sel ? TFT_WHITE : 0x3C97);
+for (int p = 0; p < 4; ++p) canvas.fillRect(cx - 9 + p * 5, cy - 11, 3, 7, pinCol);
+canvas.fillRect(cx - 13, cy + 2, 3, 4, tileBg);
 break;
-case 4: // USB
-canvas.drawLine(x + 24, y + 34, x + 24, y + 14, col);
-canvas.drawLine(x + 24, y + 21, x + 13, y + 12, col);
-canvas.drawLine(x + 24, y + 21, x + 35, y + 12, col);
-canvas.drawLine(x + 24, y + 28, x + 34, y + 36, col);
-canvas.fillCircle(x + 13, y + 12, 3, col);
-canvas.fillCircle(x + 35, y + 12, 3, col);
-canvas.fillTriangle(x + 20, y + 8, x + 28, y + 8, x + 24, y + 2, col);
+}
+case 4: {
+uint16_t c = sel ? 0x7FE0 : 0x57E7;
+canvas.fillRect(cx - 1, cy - 10, 3, 24, c);
+canvas.fillTriangle(cx - 5, cy - 9, cx + 5, cy - 9, cx, cy - 16, c);
+canvas.drawLine(cx, cy + 4, cx - 9, cy - 3, c);
+canvas.drawLine(cx - 1, cy + 4, cx - 10, cy - 3, c);
+canvas.fillCircle(cx - 10, cy - 5, 3, c);
+canvas.drawLine(cx, cy + 1, cx + 9, cy - 6, c);
+canvas.drawLine(cx + 1, cy + 1, cx + 10, cy - 6, c);
+canvas.fillRect(cx + 7, cy - 10, 6, 6, c);
+canvas.fillCircle(cx, cy + 15, 4, c);
 break;
-case 5: // settings gear
-canvas.drawCircle(x + 24, y + 21, 13, col);
-canvas.drawCircle(x + 24, y + 21, 7, col);
-canvas.drawLine(x + 24, y + 3, x + 24, y + 8, col);
-canvas.drawLine(x + 24, y + 34, x + 24, y + 39, col);
-canvas.drawLine(x + 6, y + 21, x + 11, y + 21, col);
-canvas.drawLine(x + 37, y + 21, x + 42, y + 21, col);
-canvas.drawLine(x + 11, y + 8, x + 15, y + 12, col);
-canvas.drawLine(x + 33, y + 30, x + 37, y + 34, col);
-canvas.drawLine(x + 11, y + 34, x + 15, y + 30, col);
-canvas.drawLine(x + 33, y + 12, x + 37, y + 8, col);
+}
+case 5: {
+uint16_t c = sel ? TFT_WHITE : 0xBDF7;
+for (int a = 0; a < 8; ++a) {
+float rad = a * 0.785398f;
+canvas.fillCircle(cx + (int)roundf(cosf(rad) * 13.0f),
+cy + (int)roundf(sinf(rad) * 13.0f), 3, c);
+}
+canvas.fillCircle(cx, cy, 11, c);
+canvas.fillCircle(cx, cy, 5, tileBg);
 break;
+}
 }
 }
 void drawSourceMenuScreen() {
@@ -6651,67 +6706,56 @@ canvas.setFont(&fontRu16);
 canvas.setTextColor(COL_CREAM);
 canvas.drawString("Источники", 15, 8);
 canvas.drawFastHLine(8, 34, 304, 0x401F);
-int visible[5], n = 0;
+int visible[6], n = 0;
 for (int i = 0; i < 5; ++i) if (sourceEnabled[i]) visible[n++] = i;
-int total = n + 1; // + Настройки
-if (sourceMenuCursor >= total) sourceMenuCursor = max(0, total - 1);
-bool wifiOk = WiFi.status() == WL_CONNECTED;
-uint16_t wifiCol = wifiOk ? 0x4E7F : 0x7BEF;
-canvas.drawLine(260, 17, 265, 13, wifiCol);
-canvas.drawLine(265, 13, 270, 17, wifiCol);
-canvas.drawLine(263, 21, 265, 19, wifiCol);
-canvas.drawLine(265, 19, 267, 21, wifiCol);
-canvas.fillCircle(265, 24, 1, wifiCol);
-canvas.setTextColor(COL_ICE);
-canvas.setTextDatum(TR_DATUM);
-canvas.drawString(String(sourceMenuCursor + 1) + " / " + String(total), 313, 9);
+visible[n++] = 5;
+if (sourceMenuCursor >= n) sourceMenuCursor = max(0, n - 1);
+
+drawMiniWiFi(254, 8, false);
+canvas.setTextDatum(MR_DATUM);
+canvas.setFont(&fonts::DejaVu12);
+canvas.setTextColor(0x9DFB);
+canvas.drawString(String(sourceMenuCursor + 1) + "/" + String(n), 310, 16);
 canvas.setTextDatum(TL_DATUM);
+canvas.setFont(&fontRu16);
+canvas.drawFastHLine(8, 32, 304, COL_DIVIDER);
 
-for (int row = 0; row < total && row < 6; ++row) {
-int x = 16 + (row % 3) * 102;
-int y = 41 + (row / 3) * 70;
-bool sel = row == sourceMenuCursor;
-canvas.fillRoundRect(x, y, 92, 62, 8, sel ? 0x4D7F : 0x0C17);
-canvas.drawRoundRect(x, y, 92, 62, 8, sel ? 0xDFFF : 0x301F);
-if (sel) canvas.drawRoundRect(x + 1, y + 1, 90, 60, 7, 0x8EFF);
+const int cols = 3, tileW = 94, tileH = 64, gapX = 9, gapY = 8, startX = 10, startY = 38;
+for (int idx = 0; idx < n && idx < 6; ++idx) {
+int x = startX + (idx % cols) * (tileW + gapX);
+int y = startY + (idx / cols) * (tileH + gapY);
+int mode = visible[idx];
+bool sel = idx == sourceMenuCursor;
+canvas.fillRoundRect(x, y, tileW, tileH, 8, sel ? 0x26BF : 0x10EC);
+canvas.drawRoundRect(x, y, tileW, tileH, 8, sel ? TFT_WHITE : 0x2A72);
+if (sel) canvas.drawRoundRect(x + 1, y + 1, tileW - 2, tileH - 2, 7, 0x77FF);
+drawSourceTileIcon(mode, x + tileW / 2, y + tileH / 2, sel);
 
-int icon = row < n ? visible[row] : 5;
-uint16_t iconCol = COL_ICE;
-if (icon == 0) iconCol = sel ? 0x0841 : 0x35DF;
-else if (icon == 1) iconCol = 0x0000;
-else if (icon == 2) iconCol = 0x45DF;
-else if (icon == 3) iconCol = sdMounted ? 0x07F0 : 0x632C;
-else if (icon == 4) iconCol = usbMounted ? 0xB69E : 0x4228;
-else if (icon == 5) iconCol = 0xB69E;
-
-if (icon == 1) canvas.fillCircle(x + 46, y + 31, 14, 0xFFE0);
-drawSourceMenuIcon(icon, x + 24, y + 10, iconCol);
-
-if (icon == 3 || icon == 4) {
-bool mounted = icon == 3 ? sdMounted : usbMounted;
+if (mode == MODE_USB || mode == MODE_MP3) {
+bool mounted = mode == MODE_USB ? usbMounted : sdMounted;
+canvas.fillRoundRect(x + tileW - 25, y + 4, 21, 12, 3, mounted ? 0x1B86 : 0x48E3);
+canvas.setTextDatum(MC_DATUM);
 canvas.setFont(&fontRu12);
-canvas.setTextDatum(TR_DATUM);
-canvas.setTextColor(mounted ? 0x07F0 : 0x7BEF);
-canvas.drawRoundRect(x + 66, y + 5, 20, 13, 3, mounted ? 0x07F0 : 0x4228);
-canvas.drawString(mounted ? "OK" : "НЕТ", x + 83, y + 5);
+canvas.setTextColor(mounted ? 0x67F0 : 0xFBC0);
+canvas.drawString(mounted ? "OK" : "нет", x + tileW - 15, y + 10);
 canvas.setTextDatum(TL_DATUM);
 canvas.setFont(&fontRu16);
 }
 }
 
-const char* selectedName = sourceMenuCursor < n ? sourceNames[visible[sourceMenuCursor]] : "Настройки";
-canvas.fillRoundRect(16, 181, 288, 30, 7, 0x1015);
-canvas.drawRoundRect(16, 181, 288, 30, 7, 0x524E);
+int selectedMode = visible[sourceMenuCursor];
+const char* selectedName = selectedMode == 5 ? "Настройки" : sourceNames[selectedMode];
+canvas.fillRoundRect(10, 182, 300, 32, 7, 0x114E);
+canvas.drawRoundRect(10, 182, 300, 32, 7, 0x3C97);
 canvas.setTextDatum(MC_DATUM);
-canvas.setTextColor(COL_CREAM);
-canvas.drawString(selectedName, 160, 196);
+canvas.setFont(&fontRu16);
+canvas.setTextColor(TFT_WHITE);
+canvas.drawString(selectedName, 160, 198);
 
+canvas.setTextDatum(TL_DATUM);
 canvas.setFont(&fontRu12);
 canvas.setTextColor(0x7BEF);
-canvas.setTextDatum(TL_DATUM);
-canvas.drawString("Вращение: выбор", 16, 218);
-canvas.setTextDatum(TR_DATUM);
-canvas.drawString("Нажатие: открыть", 304, 218);
+canvas.drawString("Вращение: выбор   Нажатие: открыть", 10, 223);
 }
 void drawSettingsScreen() {
 drawThemeBg(THEME_RADIO);
@@ -6720,23 +6764,27 @@ canvas.setFont(&fontRu16);
 canvas.setTextColor(COL_CREAM);
 canvas.drawString("Настройки", 10, 14);
 canvas.drawFastHLine(8, 40, 304, COL_DIVIDER);
-settingsCursor = constrain(settingsCursor, 0, 3);
-for (int i = 0; i < 4; ++i) {
-int y = 48 + i * 38;
+settingsCursor = constrain(settingsCursor, 0, 4);
+for (int i = 0; i < 5; ++i) {
+int y = 42 + i * 35;
 bool sel = i == settingsCursor;
 if (sel) {
-canvas.fillRoundRect(8, y, 304, 31, 6, 0x2C77);
-canvas.drawRoundRect(8, y, 304, 31, 6, 0x67F0);
+canvas.fillRoundRect(8, y, 304, 29, 6, 0x2C77);
+canvas.drawRoundRect(8, y, 304, 29, 6, 0x67F0);
 }
 canvas.setTextColor(sel ? TFT_WHITE : COL_ICE);
 if (i == 0) canvas.drawString("Источники: ВКЛ/ВЫКЛ", 20, y + 6);
-else if (i == 1) canvas.drawString("Автоотключение", 20, y + 6);
-else if (i == 2) canvas.drawString("Обучение ИК-пульта", 20, y + 6);
+else if (i == 1) canvas.drawString("Затемнение экрана", 20, y + 6);
+else if (i == 2) canvas.drawString("Автоотключение", 20, y + 6);
+else if (i == 3) canvas.drawString("Обучение ИК-пульта", 20, y + 6);
 else canvas.drawString("Назад", 20, y + 6);
-if (i == 1) {
+if (i == 1 || i == 2) {
 canvas.setTextDatum(MR_DATUM);
-canvas.setTextColor(autoOffEnabled ? 0x57E7 : 0x7BEF);
-String st = autoOffEnabled ? (String("ВКЛ ") + String(autoOffMinutes) + " мин") : "ВЫКЛ";
+bool enabled = (i == 1) ? screenDimEnabled : autoOffEnabled;
+canvas.setTextColor(enabled ? 0x57E7 : 0x7BEF);
+String st = i == 1
+? (screenDimEnabled ? (String("ВКЛ ") + String(screenDimSeconds) + " с") : "ВЫКЛ")
+: (autoOffEnabled ? (String("ВКЛ ") + String(autoOffMinutes) + " мин") : "ВЫКЛ");
 canvas.drawString(st, 302, y + 6);
 canvas.setTextDatum(TL_DATUM);
 }
@@ -6745,6 +6793,41 @@ canvas.setTextDatum(TL_DATUM);
 canvas.setFont(&fontRu12);
 canvas.setTextColor(0x7BEF);
 canvas.drawString("Значения сохраняются во Flash", 10, 224);
+}
+void drawScreenDimScreen() {
+drawThemeBg(THEME_RADIO);
+canvas.setTextDatum(TL_DATUM);
+canvas.setFont(&fontRu16);
+canvas.setTextColor(COL_CREAM);
+canvas.drawString("Затемнение экрана", 10, 14);
+canvas.drawFastHLine(8, 40, 304, COL_DIVIDER);
+screenDimCursor = constrain(screenDimCursor, 0, 2);
+const char* labels[3] = {"Режим", "Таймер", "Назад"};
+for (int i = 0; i < 3; ++i) {
+int y = 55 + i * 42;
+bool sel = i == screenDimCursor;
+if (sel) {
+canvas.fillRoundRect(8, y, 304, 34, 6, 0x2C77);
+canvas.drawRoundRect(8, y, 304, 34, 6, 0x67F0);
+}
+canvas.setTextColor(sel ? TFT_WHITE : COL_ICE);
+canvas.drawString(labels[i], 20, y + 7);
+if (i == 0) {
+canvas.setTextDatum(MR_DATUM);
+canvas.setTextColor(screenDimEnabled ? 0x57E7 : 0x7BEF);
+canvas.drawString(screenDimEnabled ? "ВКЛ" : "ВЫКЛ", 300, y + 7);
+canvas.setTextDatum(TL_DATUM);
+} else if (i == 1) {
+canvas.setTextDatum(MR_DATUM);
+canvas.setTextColor((screenDimCursor == 1 && screenDimEditing) ? 0xFFE0 : COL_ICE);
+canvas.drawString(String(screenDimSeconds) + " с", 300, y + 7);
+canvas.setTextDatum(TL_DATUM);
+}
+}
+canvas.setFont(&fontRu12);
+canvas.setTextColor(screenDimEditing ? 0xFFE0 : 0x7BEF);
+canvas.drawString(screenDimEditing ? "Вращение: 5 с..10 мин   Ввод: сохранить"
+: "Вращение: выбор   Нажатие: изменить", 10, 224);
 }
 void drawAutoOffScreen() {
 drawThemeBg(THEME_RADIO);
@@ -6962,6 +7045,7 @@ else uiState = STATE_RADIO;
 break;
 case STATE_SETTINGS:      uiState = STATE_SOURCE_MENU; break;
 case STATE_AUTO_OFF:      autoOffEditing = false; uiState = STATE_SETTINGS; break;
+case STATE_SCREEN_DIM:    screenDimEditing = false; uiState = STATE_SETTINGS; break;
 case STATE_SOURCE_TOGGLE: uiState = STATE_SETTINGS;    break;
 case STATE_IR_LEARN:
 if (irLearning) { irLearning = false; showToast("Обучение отменено", false); }
@@ -7171,6 +7255,7 @@ Serial.println("[FS] LittleFS mount failed");
 }
 loadStations();
 loadSourceSettings();
+loadScreenDimSettings();
 loadAutoOffSettings();
 noteUserActivity();
 if (!sourceEnabled[(int)activeMode]) { for(int i=0;i<5;i++) if(sourceEnabled[i]) { activeMode=(AppMode)i; break; } }
@@ -7225,6 +7310,7 @@ serviceUsbHost();
 #if ENABLE_IR_REMOTE
 serviceIrRemote();
 #endif
+serviceScreenDim();
 serviceAutoOff();
 if (staReconnectRequested && !wifiCreds.empty()) {
 staReconnectRequested = false;
@@ -7344,7 +7430,7 @@ irInjectOkEv      = BTN_NONE;
 if (irUpSteps || irDownSteps) {
 noteUserActivity();
 // Экраны, где курсором управляет энкодер — подаём шаги туда же
-if (uiState == STATE_SOURCE_MENU || uiState == STATE_SETTINGS || uiState == STATE_AUTO_OFF ||
+if (uiState == STATE_SOURCE_MENU || uiState == STATE_SETTINGS || uiState == STATE_AUTO_OFF || uiState == STATE_SCREEN_DIM ||
 uiState == STATE_SOURCE_TOGGLE || uiState == STATE_IR_LEARN ||
 uiState == STATE_RADIO_ACTION  || uiState == STATE_YANDEX_ACTION ||
 uiState == STATE_MAILRU_ACTION || uiState == STATE_MP3_ACTION) {
@@ -7361,7 +7447,18 @@ int total=1; for(int i=0;i<5;i++) if(sourceEnabled[i]) total++;
 sourceMenuCursor=((sourceMenuCursor+encDelta)%total+total)%total;
 needFullRedraw=true;
 } else if (uiState == STATE_SETTINGS) {
-settingsCursor=((settingsCursor+encDelta)%4+4)%4; needFullRedraw=true;
+settingsCursor=((settingsCursor+encDelta)%5+5)%5; needFullRedraw=true;
+} else if (uiState == STATE_SCREEN_DIM) {
+if (screenDimEditing) {
+int step = (screenDimSeconds < 60) ? 5 : ((screenDimSeconds < 180) ? 15 : 60);
+if (encDelta < 0 && screenDimSeconds == 60) step = 5;
+if (encDelta < 0 && screenDimSeconds == 180) step = 15;
+screenDimSeconds = constrain(screenDimSeconds + encDelta * step, 5, 600);
+saveScreenDimSettings();
+} else {
+screenDimCursor=((screenDimCursor+encDelta)%3+3)%3;
+}
+needFullRedraw=true;
 } else if (uiState == STATE_AUTO_OFF) {
 if (autoOffEditing) {
 autoOffMinutes = constrain(autoOffMinutes + encDelta * 10, 10, 180);
@@ -7565,6 +7662,10 @@ needFullRedraw=true;
 autoOffEditing = false;
 uiState = STATE_SETTINGS;
 needFullRedraw=true;
+} else if (uiState == STATE_SCREEN_DIM) {
+screenDimEditing = false;
+uiState = STATE_SETTINGS;
+needFullRedraw=true;
 } else if (uiState == STATE_SOURCE_TOGGLE) {
 uiState = STATE_SETTINGS;
 needFullRedraw=true;
@@ -7668,13 +7769,27 @@ else if(n>0) switchMode((AppMode)visible[sourceMenuCursor]);
 needFullRedraw=true;
 } else if (uiState == STATE_SETTINGS) {
 if(settingsCursor==0) { uiState=STATE_SOURCE_TOGGLE; sourceToggleCursor=0; }
-else if(settingsCursor==1) { uiState=STATE_AUTO_OFF; autoOffCursor=0; autoOffEditing=false; }
-else if(settingsCursor==2) {
+else if(settingsCursor==1) { uiState=STATE_SCREEN_DIM; screenDimCursor=0; screenDimEditing=false; }
+else if(settingsCursor==2) { uiState=STATE_AUTO_OFF; autoOffCursor=0; autoOffEditing=false; }
+else if(settingsCursor==3) {
 #if ENABLE_IR_REMOTE
 uiState=STATE_IR_LEARN; irLearnCursor=0; irLearning=false;
 #endif
 }
 else { uiState=STATE_SOURCE_MENU; }
+needFullRedraw=true;
+} else if (uiState == STATE_SCREEN_DIM) {
+if (screenDimCursor == 0) {
+screenDimEnabled = !screenDimEnabled;
+saveScreenDimSettings();
+noteUserActivity();
+} else if (screenDimCursor == 1) {
+screenDimEditing = !screenDimEditing;
+if (!screenDimEditing) saveScreenDimSettings();
+} else {
+screenDimEditing = false;
+uiState = STATE_SETTINGS;
+}
 needFullRedraw=true;
 } else if (uiState == STATE_AUTO_OFF) {
 if (autoOffCursor == 0) {
