@@ -6785,7 +6785,7 @@ canvas.setTextColor(enabled ? 0x57E7 : 0x7BEF);
 String st = i == 1
 ? (screenDimEnabled ? (String("ВКЛ ") + String(screenDimSeconds) + " с") : "ВЫКЛ")
 : (autoOffEnabled ? (String("ВКЛ ") + String(autoOffMinutes) + " мин") : "ВЫКЛ");
-canvas.drawString(st, 302, y + 6);
+canvas.drawString(st, 302, y + 14);
 canvas.setTextDatum(TL_DATUM);
 }
 }
@@ -6815,12 +6815,12 @@ canvas.drawString(labels[i], 20, y + 7);
 if (i == 0) {
 canvas.setTextDatum(MR_DATUM);
 canvas.setTextColor(screenDimEnabled ? 0x57E7 : 0x7BEF);
-canvas.drawString(screenDimEnabled ? "ВКЛ" : "ВЫКЛ", 300, y + 7);
+canvas.drawString(screenDimEnabled ? "ВКЛ" : "ВЫКЛ", 300, y + 17);
 canvas.setTextDatum(TL_DATUM);
 } else if (i == 1) {
 canvas.setTextDatum(MR_DATUM);
 canvas.setTextColor((screenDimCursor == 1 && screenDimEditing) ? 0xFFE0 : COL_ICE);
-canvas.drawString(String(screenDimSeconds) + " с", 300, y + 7);
+canvas.drawString(String(screenDimSeconds) + " с", 300, y + 17);
 canvas.setTextDatum(TL_DATUM);
 }
 }
@@ -6850,12 +6850,12 @@ canvas.drawString(labels[i], 20, y + 7);
 if (i == 0) {
 canvas.setTextDatum(MR_DATUM);
 canvas.setTextColor(autoOffEnabled ? 0x57E7 : 0x7BEF);
-canvas.drawString(autoOffEnabled ? "ВКЛ" : "ВЫКЛ", 300, y + 7);
+canvas.drawString(autoOffEnabled ? "ВКЛ" : "ВЫКЛ", 300, y + 17);
 canvas.setTextDatum(TL_DATUM);
 } else if (i == 1) {
 canvas.setTextDatum(MR_DATUM);
 canvas.setTextColor((autoOffCursor == 1 && autoOffEditing) ? 0xFFE0 : COL_ICE);
-canvas.drawString(String(autoOffMinutes) + " мин", 300, y + 7);
+canvas.drawString(String(autoOffMinutes) + " мин", 300, y + 17);
 canvas.setTextDatum(TL_DATUM);
 }
 }
