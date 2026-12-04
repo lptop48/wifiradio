@@ -181,6 +181,7 @@ void requestDirectCoverUrl(const String& url);
 void cancelCoverArt();
 
 void queueYandexCmd(YmCmdType cmd, int arg, bool isSkip);
+void queueYandexTokenUpdate(const String& token);
 bool isMrBrowseOnlyCmd(MrCmdType cmd);
 void queueMailruCmd(MrCmdType cmd, int arg);
 
@@ -862,6 +863,9 @@ int           ymPendingArg       = 0;
 bool          ymPendingSkip      = false;
 uint32_t      ymPendingPlayedSec = 0;
 uint32_t      ymCmdGen           = 0;
+String        ymPendingToken     = "";
+bool          ymTokenUpdatePending = false;
+bool          ymTokenClearPending  = false;
 bool          ymStreamReady      = false;
 String        ymReadyUrl         = "";
 String        ymReadyTitle       = "";
@@ -1763,6 +1767,21 @@ else ymStatusText = "Загрузка трека...";
 xSemaphoreGive(netMutex);
 needFullRedraw = true;
 }
+void queueYandexTokenUpdate(const String& token) {
+if (!netMutex) return;
+xSemaphoreTake(netMutex, portMAX_DELAY);
+ymPendingToken       = token;
+ymTokenUpdatePending = true;
+ymPendingCmd         = YM_CMD_NONE;
+ymCmdGen++;
+ymTrackIdx           = -1;
+ymSourceIdx          = 0;
+ymBusy               = true;
+ymStreamReady        = false;
+ymStatusText         = "Сохранение токена...";
+xSemaphoreGive(netMutex);
+needFullRedraw = true;
+}
 // --- Очередь фоновых команд Облака Mail.ru ---
 bool isMrBrowseOnlyCmd(MrCmdType cmd) {
 return (cmd == MR_CMD_OPEN_SUBDIR || cmd == MR_CMD_UP_DIR ||
@@ -2441,6 +2460,45 @@ needFullRedraw = true;
 void netBackgroundTask(void* param) {
 uint8_t* localBuf = (uint8_t*)ps_malloc(COVER_MAX_BYTES);
 for (;;) {
+String tokenToSave;
+uint32_t tokenGen = 0;
+bool saveTokenPending = false;
+xSemaphoreTake(netMutex, portMAX_DELAY);
+if (ymTokenUpdatePending) {
+tokenToSave = ymPendingToken;
+ymPendingToken = "";
+ymTokenUpdatePending = false;
+tokenGen = ymCmdGen;
+saveTokenPending = true;
+}
+xSemaphoreGive(netMutex);
+if (saveTokenPending) {
+ym.saveToken(tokenToSave);
+bool hasToken = ym.hasToken();
+xSemaphoreTake(netMutex, portMAX_DELAY);
+if (tokenGen == ymCmdGen) {
+ymTrackIdx = -1;
+ymSourceIdx = 0;
+if (hasToken) {
+ymBusy = true;
+ymStatusText = "Проверка токена...";
+if (ymPendingCmd == YM_CMD_NONE) {
+ymPendingCmd = YM_CMD_INIT_ACCOUNT;
+ymPendingArg = 0;
+ymPendingSkip = false;
+ymPendingPlayedSec = 0;
+}
+} else {
+ymBusy = false;
+ymStatusText = "Токен удалён";
+ymTokenClearPending = true;
+}
+}
+xSemaphoreGive(netMutex);
+needFullRedraw = true;
+vTaskDelay(pdMS_TO_TICKS(40));
+continue;
+}
 if (WiFi.status() != WL_CONNECTED) {
 vTaskDelay(pdMS_TO_TICKS(400));
 continue;
@@ -5458,24 +5516,7 @@ server.send(200, "text/plain", "OK");
 // --- API Яндекс Музыки ---
 server.on("/api/ym/token", HTTP_POST, []() {
 String tok = server.hasArg("token") ? server.arg("token") : "";
-// FIX: saveToken/hasToken вызываются ВНЕ netMutex — иначе возможен дедлок,
-// если YandexMusicClient блокирует тот же мьютекс, переданный через setMutex()
-ym.saveToken(tok);
-bool hasTok = ym.hasToken();
-xSemaphoreTake(netMutex, portMAX_DELAY);
-ymTrackIdx = -1;
-ymSourceIdx = 0;
-ymStatusText = hasTok ? "Проверка токена..." : "Токен удалён";
-xSemaphoreGive(netMutex);
-if (hasTok) {
-queueYandexCmd(YM_CMD_INIT_ACCOUNT);
-} else if (activeMode == MODE_YANDEX) {
-audio.stopSong();
-trackName = "";
-trackArtist = "";
-streamRawTitle = "";
-needFullRedraw = true;
-}
+queueYandexTokenUpdate(tok);
 server.send(200, "text/plain", "OK");
 });
 server.on("/api/ym/source", HTTP_POST, []() {
@@ -7346,6 +7387,18 @@ needFullRedraw = true;
 }
 if (wifiNow) {
 server.handleClient();
+}
+bool clearYandexPlayer = false;
+if (netMutex) xSemaphoreTake(netMutex, portMAX_DELAY);
+clearYandexPlayer = ymTokenClearPending;
+ymTokenClearPending = false;
+if (netMutex) xSemaphoreGive(netMutex);
+if (clearYandexPlayer && activeMode == MODE_YANDEX) {
+audio.stopSong();
+trackName = "";
+trackArtist = "";
+streamRawTitle = "";
+needFullRedraw = true;
 }
 if (uiState != STATE_STANDBY) {
 if (activeMode == MODE_MP3 || activeMode == MODE_USB || wifiNow) {

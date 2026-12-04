@@ -96,8 +96,8 @@ public:
   }
 
   void updateFavSourceCount(int cnt) {
-    localFavCount = cnt;
     lockData();
+    localFavCount = cnt;
     for (auto& s : sources) {
       if (s.type == YM_SRC_FAVS) { s.trackCount = cnt; break; }
     }
@@ -113,7 +113,10 @@ public:
   }
 
   bool hasToken() const {
-    return token.length() >= 16;
+    lockData();
+    bool result = token.length() >= 16;
+    unlockData();
+    return result;
   }
 
   void loadToken() {
@@ -127,15 +130,17 @@ public:
   }
 
   void saveToken(const String& newToken) {
-    token = newToken;
-    token.trim();
+    String normalized = newToken;
+    normalized.trim();
     // Если пользователь случайно вставил префикс "OAuth " или "access_token="
-    if (token.startsWith("OAuth ")) token = token.substring(6);
-    if (token.startsWith("access_token=")) token = token.substring(13);
-    int amp = token.indexOf('&');
-    if (amp > 0) token = token.substring(0, amp);
-    token.trim();
+    if (normalized.startsWith("OAuth ")) normalized = normalized.substring(6);
+    if (normalized.startsWith("access_token=")) normalized = normalized.substring(13);
+    int amp = normalized.indexOf('&');
+    if (amp > 0) normalized = normalized.substring(0, amp);
+    normalized.trim();
 
+    lockData();
+    token = normalized;
     accountOk = false;
     uid = "";
     login = "";
@@ -145,14 +150,15 @@ public:
     likedLoadedOffset = 0;
     waveBatchId = "";
     resetDefaultSources();
+    unlockData();
 
-    if (token.length() == 0) {
+    if (normalized.length() == 0) {
       LittleFS.remove("/ym_token.txt");
       return;
     }
     File f = LittleFS.open("/ym_token.txt", "w");
     if (f) {
-      f.println(token);
+      f.println(normalized);
       f.close();
     }
   }
@@ -282,7 +288,11 @@ public:
     }
 
     String bid = parseStringField(apiBuf, (int)len, 0, (int)len, "batchId");
-    if (bid.length() > 0) waveBatchId = bid;
+    if (bid.length() > 0) {
+      lockData();
+      waveBatchId = bid;
+      unlockData();
+    }
 
     int seqArr = findValueAfterKey(apiBuf, (int)len, 0, (int)len, "sequence");
     if (seqArr < 0 || apiBuf[seqArr] != '[') {
@@ -338,7 +348,12 @@ public:
 
   // Отправка фидбека «Моей волне» (radioStarted / trackStarted / trackFinished / skip)
   void sendWaveFeedback(const char* type, const YmTrack* tr, uint32_t playedSec = 0) {
-    if (!hasToken() || waveBatchId.length() == 0) return;
+    String batchId;
+    lockData();
+    bool tokenAvailable = token.length() >= 16;
+    batchId = waveBatchId;
+    unlockData();
+    if (!tokenAvailable || batchId.length() == 0) return;
 
     char tsBuf[32] = "2026-11-24T12:00:00Z";
     struct tm tmNow;
@@ -359,7 +374,7 @@ public:
     }
     body += "}";
 
-    String url = "https://api.music.yandex.net/rotor/station/user:onyourwave/feedback?batch-id=" + waveBatchId;
+    String url = "https://api.music.yandex.net/rotor/station/user:onyourwave/feedback?batch-id=" + batchId;
     size_t len = 0;
     apiRequest("POST", url, body.c_str(), "application/json", len);
   }
@@ -683,7 +698,11 @@ private:
     http.setReuse(false);
 
     if (!http.begin(client, url)) return -2;
-    http.addHeader("Authorization", "OAuth " + token);
+    String tokenCopy;
+    lockData();
+    tokenCopy = token;
+    unlockData();
+    http.addHeader("Authorization", "OAuth " + tokenCopy);
     http.addHeader("X-Yandex-Music-Client", "YandexMusicAndroid/24023621");
     http.addHeader("Accept-Language", "ru");
     http.addHeader("Accept-Encoding", "identity");
